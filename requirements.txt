@@ -1,0 +1,9 @@
+geopandas
+shapely
+networkx
+numpy
+pandas
+osmnx
+matplotlib
+jupyter
+pyogrio
