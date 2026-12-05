@@ -14,3 +14,10 @@ venv/
 # Environment and editor
 .env
 .vscode/
+
+# Test cache
+.pytest_cache/
+
+# Local backup files
+*.bak
+*.backup

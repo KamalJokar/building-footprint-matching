@@ -4,6 +4,8 @@ networkx
 numpy
 pandas
 osmnx
-matplotlib
 jupyter
 pyogrio
+scipy
+requests
+pytest
