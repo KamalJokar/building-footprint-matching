@@ -197,3 +197,59 @@ def test_lemma4_mwis_reconstruction_exposes_two_tree_conflict(
     assert conflicting_pairs, (
         "The expected MWIS reconstruction conflict was not reproduced."
     )
+
+def test_canzar_3_approximation_on_lemma4_instance():
+    osm_tree, microsoft_tree, candidates = make_lemma4_instance()
+
+    matching_ids = canzar_module.canzar_matching_3_approx(
+        osm_tree,
+        microsoft_tree,
+        candidates,
+    )
+
+    constraints = build_path_constraints(
+        osm_tree,
+        microsoft_tree,
+        candidates,
+    )
+    lp_result = solve_fractional_lp(candidates, constraints)
+
+    assert lp_result["success"], lp_result["message"]
+
+    index_by_id = {
+        edge["edge_id"]: index
+        for index, edge in enumerate(candidates)
+    }
+
+    assert len(matching_ids) == len(set(matching_ids))
+    assert all(edge_id in index_by_id for edge_id in matching_ids)
+
+    matching_set = set(matching_ids)
+    conflicting_pairs = []
+
+    for edge_id in matching_ids:
+        edge_index = index_by_id[edge_id]
+
+        conflicts = get_conflicting_edge_indices(
+            osm_tree,
+            microsoft_tree,
+            candidates,
+            edge_index,
+        )
+
+        for other_index in conflicts:
+            other_id = candidates[other_index]["edge_id"]
+
+            if other_id in matching_set and edge_id < other_id:
+                conflicting_pairs.append((edge_id, other_id))
+
+    assert not conflicting_pairs, (
+        f"The returned matching contains conflicts: {conflicting_pairs}"
+    )
+
+    matching_weight = sum(
+        candidates[index_by_id[edge_id]]["weight"]
+        for edge_id in matching_ids
+    )
+
+    assert matching_weight + 1e-8 >= lp_result["objective"] / 3.0

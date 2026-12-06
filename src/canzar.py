@@ -145,10 +145,16 @@ def canzar_matching(
     microsoft_tree,
     candidates,
     tolerance=1e-8,
+    *,
+    local_ratio_threshold=LOCAL_RATIO_THRESHOLD,
+    use_mwis_fallback=True,
 ):
     """
     Approximate tree-constrained matching using Canzar et al.
-    Algorithm 1, the 2-approximation algorithm.
+
+    The default settings implement the existing 2-approximation.
+    A threshold of 3 with MWIS fallback disabled implements the
+    local-ratio procedure intended for the 3-approximation.
 
     The fractional LP is solved once. Its basic feasible solution
     is maintained through the recursive procedure using the BFS
@@ -158,6 +164,17 @@ def canzar_matching(
     """
     if not math.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("Tolerance must be finite and positive.")
+
+    if (
+        not math.isfinite(local_ratio_threshold)
+        or local_ratio_threshold <= 0
+    ):
+        raise ValueError(
+            "Local-ratio threshold must be finite and positive."
+        )
+
+    if not isinstance(use_mwis_fallback, bool):
+        raise ValueError("use_mwis_fallback must be a boolean.")
 
     if not candidates:
         return []
@@ -385,13 +402,22 @@ def canzar_matching(
                 for neighbor_id in neighborhood
             )
 
-            if neighborhood_x <= LOCAL_RATIO_THRESHOLD + tolerance:
+            if neighborhood_x <= local_ratio_threshold + tolerance:
                 selected_edge_id = edge_id
                 selected_neighborhood = neighborhood
                 break
 
-        # If no such edge exists, use the MWIS base case.
+        # If no qualifying edge exists, the 3-approximation
+        # must not enter the MWIS fallback.
         if selected_edge_id is None:
+            if not use_mwis_fallback:
+                raise RuntimeError(
+                    "No edge has closed-neighborhood LP mass "
+                    f"at most {local_ratio_threshold}. "
+                    "The expected BFS/local-ratio invariant may "
+                    "have failed."
+                )
+
             return _maximum_weight_independent_set_matching(
                 osm_tree,
                 microsoft_tree,
@@ -435,3 +461,25 @@ def canzar_matching(
     selected_ids = recurse(active_edge_ids)
 
     return sorted(selected_ids, key=str)
+
+
+def canzar_matching_3_approx(
+    osm_tree,
+    microsoft_tree,
+    candidates,
+    tolerance=1e-8,
+):
+    """
+    Run the Canzar et al. 3-approximation local-ratio algorithm.
+
+    Uses the threshold 3 and does not use the MWIS fallback.
+    The initial fractional solution is expected to be a BFS.
+    """
+    return canzar_matching(
+        osm_tree,
+        microsoft_tree,
+        candidates,
+        tolerance=tolerance,
+        local_ratio_threshold=3.0,
+        use_mwis_fallback=False,
+    )
