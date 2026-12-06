@@ -1,9 +1,9 @@
-﻿"""
+"""
 Phase 2: Tree-constrained building footprint matching.
 """
 
 from .candidate_graph import build_candidate_graph
-from .canzar import canzar_matching
+from .canzar import canzar_matching_3_approx
 
 
 def tree_constrained_matching(
@@ -29,7 +29,7 @@ def tree_constrained_matching(
     if not candidates:
         return []
 
-    selected_edge_ids = canzar_matching(
+    selected_edge_ids = canzar_matching_3_approx(
         osm_tree,
         microsoft_tree,
         candidates,

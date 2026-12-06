@@ -140,6 +140,172 @@ def _maximum_weight_independent_set_matching(
     return reconstruct(microsoft_nodes, "microsoft_node")
 
 
+
+def _support_partition_mwis_matching(
+    osm_tree,
+    microsoft_tree,
+    active_edge_ids,
+    candidates_by_id,
+    weights,
+    x_by_id,
+    tolerance,
+):
+    """
+    Derived MWIS fallback using the support-leaf partition.
+
+    F1 contains active edges whose OSM endpoint is a support leaf.
+    F2 contains active edges whose Microsoft endpoint is a support leaf.
+
+    The F1 antichain is computed in the Microsoft tree, and the F2
+    antichain is computed in the OSM tree. Reconstruction is restricted
+    to the corresponding edge partition.
+    """
+
+    def support_leaves(tree, endpoint_key):
+        incident_mass = {
+            node: 0.0
+            for node in tree
+        }
+
+        for edge_id, edge in candidates_by_id.items():
+            value = x_by_id[edge_id]
+
+            if value > tolerance:
+                incident_mass[edge[endpoint_key]] += value
+
+        return {
+            node
+            for node in tree
+            if incident_mass[node] > tolerance
+            and all(
+                incident_mass[descendant] <= tolerance
+                for descendant in nx.descendants(tree, node)
+            )
+        }
+
+    osm_support_leaves = support_leaves(
+        osm_tree,
+        "osm_node",
+    )
+    microsoft_support_leaves = support_leaves(
+        microsoft_tree,
+        "microsoft_node",
+    )
+
+    F1 = set()
+    F2 = set()
+
+    for edge_id in active_edge_ids:
+        edge = candidates_by_id[edge_id]
+
+        osm_is_support_leaf = (
+            edge["osm_node"] in osm_support_leaves
+        )
+        microsoft_is_support_leaf = (
+            edge["microsoft_node"] in microsoft_support_leaves
+        )
+
+        if osm_is_support_leaf == microsoft_is_support_leaf:
+            raise RuntimeError(
+                "Support-partition invariant failed: active edge "
+                f"{edge_id!r} has either zero or two support-leaf endpoints."
+            )
+
+        if osm_is_support_leaf:
+            F1.add(edge_id)
+        else:
+            F2.add(edge_id)
+
+    if F1 | F2 != set(active_edge_ids) or F1 & F2:
+        raise RuntimeError(
+            "Support-partition does not partition the active edges."
+        )
+
+    # Every support leaf must have exactly one positive-x incident edge.
+    for _, endpoint_key, support_leaves_set in [
+        (osm_tree, "osm_node", osm_support_leaves),
+        (
+            microsoft_tree,
+            "microsoft_node",
+            microsoft_support_leaves,
+        ),
+    ]:
+        for node in support_leaves_set:
+            positive_incident = [
+                edge_id
+                for edge_id, edge in candidates_by_id.items()
+                if (
+                    edge[endpoint_key] == node
+                    and x_by_id[edge_id] > tolerance
+                )
+            ]
+
+            if len(positive_incident) != 1:
+                raise RuntimeError(
+                    "Support-leaf uniqueness invariant failed for "
+                    f"{node!r}: {len(positive_incident)} positive edges."
+                )
+
+    def solve_partition(partition, tree, endpoint_key):
+        node_weights = {}
+
+        for edge_id in partition:
+            node = candidates_by_id[edge_id][endpoint_key]
+            node_weights[node] = max(
+                node_weights.get(node, 0.0),
+                weights[edge_id],
+            )
+
+        selected_nodes, total_weight = _maximum_weight_antichain(
+            tree,
+            node_weights,
+        tolerance,
+        )
+
+        selected_ids = set()
+
+        for node in selected_nodes:
+            incident_ids = [
+                edge_id
+                for edge_id in partition
+                if candidates_by_id[edge_id][endpoint_key] == node
+            ]
+
+            if not incident_ids:
+                raise RuntimeError(
+                    f"Selected node {node!r} has no partition edge."
+                )
+
+            best_edge_id = min(
+                incident_ids,
+                key=lambda edge_id: (
+                    -weights[edge_id],
+                    str(edge_id),
+                ),
+            )
+            selected_ids.add(best_edge_id)
+
+        return selected_ids, total_weight
+
+    # F1: support leaves in OSM; antichain in Microsoft.
+    matching_F1, weight_F1 = solve_partition(
+        F1,
+        microsoft_tree,
+        "microsoft_node",
+    )
+
+    # F2: support leaves in Microsoft; antichain in OSM.
+    matching_F2, weight_F2 = solve_partition(
+        F2,
+        osm_tree,
+        "osm_node",
+    )
+
+    if weight_F1 >= weight_F2:
+        return matching_F1
+
+    return matching_F2
+
 def canzar_matching(
     osm_tree,
     microsoft_tree,
@@ -148,11 +314,19 @@ def canzar_matching(
     *,
     local_ratio_threshold=LOCAL_RATIO_THRESHOLD,
     use_mwis_fallback=True,
+    mwis_strategy="paper",
 ):
     """
     Approximate tree-constrained matching using Canzar et al.
 
-    The default settings implement the existing 2-approximation.
+    The default uses the paper-style MWIS reconstruction from
+    Algorithm 1. Its feasibility and approximation guarantee are
+    under investigation following a reproducible Lemma 4 discrepancy.
+
+    The optional "support_partition" strategy uses a separately
+    derived MWIS reconstruction. It is not the reconstruction printed
+    in Algorithm 1, and its general guarantee is not yet established.
+
     A threshold of 3 with MWIS fallback disabled implements the
     local-ratio procedure intended for the 3-approximation.
 
@@ -175,6 +349,11 @@ def canzar_matching(
 
     if not isinstance(use_mwis_fallback, bool):
         raise ValueError("use_mwis_fallback must be a boolean.")
+
+    if mwis_strategy not in {"paper", "support_partition"}:
+        raise ValueError(
+            "mwis_strategy must be 'paper' or 'support_partition'."
+        )
 
     if not candidates:
         return []
@@ -390,7 +569,7 @@ def canzar_matching(
         if not active_ids:
             return set()
 
-        # Find an edge whose closed neighborhood has LP mass <= 2.
+        # Find an edge whose closed-neighborhood LP mass meets the configured threshold.
         selected_edge_id = None
         selected_neighborhood = None
 
@@ -416,6 +595,17 @@ def canzar_matching(
                     f"at most {local_ratio_threshold}. "
                     "The expected BFS/local-ratio invariant may "
                     "have failed."
+                )
+
+            if mwis_strategy == "support_partition":
+                return _support_partition_mwis_matching(
+                    osm_tree,
+                    microsoft_tree,
+                    active_ids,
+                    candidates_by_id,
+                    weights,
+                    x_by_id,
+                    tolerance,
                 )
 
             return _maximum_weight_independent_set_matching(
@@ -482,4 +672,25 @@ def canzar_matching_3_approx(
         tolerance=tolerance,
         local_ratio_threshold=3.0,
         use_mwis_fallback=False,
+    )
+
+def canzar_matching_support_partition(
+    osm_tree,
+    microsoft_tree,
+    candidates,
+    tolerance=1e-8,
+):
+    """
+    Run Canzar local-ratio recursion with the derived
+    support-partition MWIS fallback.
+
+    This is a separate strategy and is not the MWIS reconstruction
+    printed in Canzar et al. Algorithm 1.
+    """
+    return canzar_matching(
+        osm_tree,
+        microsoft_tree,
+        candidates,
+        tolerance=tolerance,
+        mwis_strategy="support_partition",
     )

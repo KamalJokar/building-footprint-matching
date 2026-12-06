@@ -1,4 +1,4 @@
-﻿
+
 """
 End-to-end pipeline for many-to-many building footprint matching.
 
@@ -36,7 +36,7 @@ from .hierarchy_builder import (
     build_hierarchies,
 )
 from .candidate_graph import build_candidate_graph
-from .canzar import canzar_matching
+from .canzar import canzar_matching_3_approx
 from .evaluation import (
     timed,
     graph_metrics,
@@ -172,7 +172,7 @@ def run_pipeline(
             total_candidates += len(candidates)
 
             # Run the Canzar matching algorithm.
-            selected_edge_ids = canzar_matching(
+            selected_edge_ids = canzar_matching_3_approx(
                 osm_tree,
                 microsoft_tree,
                 candidates,
@@ -350,8 +350,8 @@ def run_pipeline(
             "metric_crs": metric_crs,
             "output_crs": output_crs,
             "match_lambda": match_lambda,
-            "canzar_local_ratio_threshold": 2.0,
-            "theoretical_approximation_factor_from_paper": 2.0,
+            "canzar_local_ratio_threshold": 3.0,
+            "theoretical_approximation_factor_from_paper": 3.0,
             "lp_solver": "highs-ds",
         },
         "datasets": {

@@ -2,11 +2,10 @@
 
 A modular Python implementation of scalable many-to-many building footprint matching between OpenStreetMap (OSM) and Microsoft building footprint datasets.
 
-The project implements a three-phase workflow:
+The project follows the two-phase approach described in the paper:
 
-1. **Intersection graph construction** — identify spatially connected groups of buildings from both datasets.
-2. **Hierarchical tree construction** — construct a hierarchy for each dataset using an informed merging procedure.
-3. **Tree-constrained matching** — generate candidate matches and apply the Canzar local-ratio algorithm using a fractional linear programming relaxation.
+1. **Component decomposition** - split the intersection graph into independent connected components.
+2. **Tree-constrained matching** - build informed hierarchies for both datasets, generate candidate matches, and apply the Canzar 3-approximation algorithm.
 
 The implementation is based on the research paper:
 
@@ -170,15 +169,15 @@ The implementation uses:
 
 1. A fractional linear programming relaxation with one constraint for each original building's path in each hierarchy.
 2. Conflict sets derived from hierarchy relationships and candidate edges.
-3. The recursive Canzar local-ratio procedure, which uses these conflict sets to construct an approximate tree-constrained matching.
+3. The Canzar 3-approximation local-ratio procedure, implemented by `canzar_matching_3_approx()`, which uses these conflict sets to construct a tree-constrained matching.
 
 The default parameters are:
 
 | Parameter | Default |
 |---|---:|
 | Matching threshold \(\lambda\) | 0.3 |
-| Canzar local-ratio threshold | 2.0 |
-| Theoretical approximation factor (paper) | 2.0 |
+| Canzar local-ratio threshold | 3.0 |
+| Theoretical approximation factor (paper) | 3.0 |
 | LP solver | SciPy HiGHS dual simplex (`highs-ds`) |
 | Metric CRS | EPSG:25833 |
 | Output CRS | EPSG:4326 |
@@ -200,7 +199,7 @@ The pipeline performs the following operations:
 3. Identifies matched connected components.
 4. Builds inclusion graphs and hierarchy trees.
 5. Generates candidate matching edges.
-6. Solves the fractional LP relaxation and runs Canzar matching.
+6. Solves the fractional LP relaxation and runs the Canzar 3-approximation local-ratio algorithm (`canzar_matching_3_approx()`), without the MWIS fallback.
 7. Checks that original buildings are not represented in multiple selected matches.
 8. Exports the matching results and run statistics.
 
@@ -285,33 +284,16 @@ Execute the complete test suite from the repository root:
 python -m pytest -v
 ```
 
-The tests cover:
+The test suite contains 27 tests covering:
 
-1. Vertex scoring.
-2. Hierarchy merging.
-3. Agreement with the first eight notebook merges.
-4. Fractional LP solution.
-5. Conflict-set symmetry.
-6. Canzar matching on a synthetic fractional example.
-7. The public tree-constrained matching interface.
-8. Handling of empty candidate sets.
-9. Directed inclusion weights using source geometry area.
-10. Candidate threshold validation.
-11. Completed hierarchy tree validity.
-12. A dedicated synthetic diagnostic reproducing the paper's Lemma 4 construction and examining MWIS reconstruction feasibility.
+- Inclusion-graph scoring and hierarchy construction.
+- Fractional LP constraints and conflict detection.
+- Canzar matching and BFS updates.
+- Candidate generation and input validation.
+- Hierarchy validity.
+- Synthetic cases based on Lemma 4 of the paper.
 
-The hierarchy validation test builds the hierarchies for the largest matched component in the Berlin dataset and checks that the completed OSM and Microsoft hierarchies have:
-
-- Exactly one root each.
-- Exactly one parent for every non-root node.
-- Connected and acyclic graph structures.
-- The expected tree relationship between nodes and edges.
-
-The synthetic fractional example is important because the current Berlin experiment produces integral LP solutions and therefore does not exercise the fractional branch of the Canzar procedure.
-
-The current test suite contains 22 tests.
-
-The dedicated Lemma 4 test is a diagnostic, not a correctness test. It reproduces the paper's construction, reaches the MWIS base case, and detects selected edges that conflict across the two trees. It currently passes because it confirms that this discrepancy is reproduced; it does not validate the feasibility of the MWIS reconstruction.
+The Lemma 4 diagnostic exposes a feasibility issue in the paper-style MWIS reconstruction used by the experimental 2-approximation fallback. A separate support-partition fallback is also experimental and has no established general approximation guarantee. The production pipeline uses the 3-approximation procedure and does not use either fallback.
 
 ---
 
@@ -354,7 +336,7 @@ The pipeline checks that:
 - No original Microsoft building is represented in multiple selected matches.
 - Selected candidate edge identifiers are unique.
 
-The Canzar procedure uses conflict sets during matching; the pipeline does not perform a separate final pairwise conflict-validation check.
+The production Canzar 3-approximation procedure uses conflict sets during matching. The pipeline does not perform a separate final pairwise conflict-validation check.
 
 The current results are specific to the prepared Berlin datasets and the configured algorithm parameters.
 
@@ -368,15 +350,14 @@ python -m src.pipeline
 
 ## 8. Implementation notes and limitations
 
-- The hierarchy construction uses deterministic tie-breaking when vertex scores are equal. This is an implementation choice rather than a rule explicitly attributed to the research paper.
-- The matching algorithm uses a fractional LP relaxation and an approximate local-ratio procedure. It does not claim to solve every instance as an exact integer optimization problem.
-- Numerical tolerance is used when interpreting LP values because numerical solvers return floating-point results.
-- All 375 Berlin components with candidate edges produced integral LP solutions. For this dataset, the selected matching weight equalled the LP objective in every component. This is an empirical observation about this experiment, not a proof that the LP is always integral or that the implementation satisfies the approximation guarantee on every instance.
-
-- A separate synthetic diagnostic based on Lemma 4 of the paper reaches the MWIS base case and finds conflicts among the reconstructed selected edges in the opposite tree. This exposes an unresolved feasibility discrepancy between the single-tree MWIS reconstruction and the two-tree matching constraints. The MWIS branch should therefore be treated as unverified on this construction.
-- The current experiment and reported counts are specific to the prepared Berlin datasets and configured parameters.
-- Building identifiers in the matching CSV refer to positional row indices unless explicitly mapped to source attributes.
-- Generated outputs and local datasets are excluded from Git.
+- The hierarchy builder uses deterministic tie-breaking when scores are equal.
+- The production matcher uses the Canzar 3-approximation local-ratio procedure with threshold 3 and no MWIS fallback.
+- All 375 Berlin components with candidate edges produced integral LP solutions. This is an empirical result, not a general guarantee.
+- The paper's 2-approximation uses an MWIS fallback. Our paper-style reconstruction has a reproducible feasibility issue in the Lemma 4 diagnostic.
+- The separate support-partition fallback is experimental; its general feasibility and approximation guarantees have not been established.
+- The pipeline checks that original buildings are not reused, but does not perform a separate final pairwise conflict check.
+- CSV building identifiers are positional row indices unless mapped to source attributes.
+- Local datasets and generated outputs are excluded from Git.
 
 ---
 
@@ -390,12 +371,12 @@ python -m pytest -v
 python -m src.pipeline
 ```
 
-The latest verified results are:
+Latest validation:
 
-- Python compilation completed successfully.
-- All 22 tests passed, including the diagnostic test that reproduces the MWIS feasibility discrepancy.
-- The complete Berlin pipeline executed successfully.
-- All three expected output files were generated.
+- Compilation successful.
+- **27 tests passed.**
+- Berlin pipeline completed successfully.
+- Three output files generated: `matches.csv`, `matched_buildings.geojson`, and `run_summary.json`.
 
 ---
 
