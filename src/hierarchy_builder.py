@@ -20,8 +20,21 @@ def select_merge_candidate(graph):
     # Deterministic tie-break used in the working notebook; not specified by paper.
     if not graph:
         raise ValueError("Cannot select from an empty graph.")
-    return max(graph, key=lambda n: (graph.nodes[n].get("score", 0.0),
-                                    n[0], str(n[1])))
+
+    eligible = [node for node in graph if graph.in_degree(node) >= 2]
+    if not eligible:
+        raise ValueError(
+            "No merge candidate has at least two predecessors."
+        )
+
+    return max(
+        eligible,
+        key=lambda n: (
+            graph.nodes[n].get("score", 0.0),
+            n[0],
+            str(n[1]),
+        ),
+    )
 
 def merge_predecessors(state, selected_vertex=None):
     graph = state.inclusion_graph

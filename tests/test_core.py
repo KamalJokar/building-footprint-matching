@@ -3,7 +3,12 @@ import networkx as nx
 from shapely.geometry import box
 
 from src.inclusion_graph import vertex_score
-from src.hierarchy_builder import HierarchyState, merge_predecessors
+from src.hierarchy_builder import (
+    HierarchyState,
+    merge_predecessors,
+    build_hierarchies,
+    select_merge_candidate,
+)
 from src.tree_constraints import build_path_constraints
 from src.fractional_lp import solve_fractional_lp
 from src.conflict_graph import get_conflicting_edge_indices
@@ -26,6 +31,34 @@ def test_vertex_score():
 
     assert abs(vertex_score(g, "c") - 0.9) < 1e-12
 
+
+
+def test_select_merge_candidate_ignores_ineligible_vertices():
+    graph = nx.DiGraph()
+
+    ineligible = ("OSM", 1)
+    eligible = ("Microsoft", 2)
+    child_a = ("OSM", 3)
+    child_b = ("OSM", 4)
+
+    graph.add_node(ineligible, score=100.0)
+    graph.add_node(eligible, score=0.0)
+    graph.add_edge(child_a, eligible, weight=0.0)
+    graph.add_edge(child_b, eligible, weight=0.0)
+
+    assert select_merge_candidate(graph) == eligible
+
+
+def test_select_merge_candidate_raises_without_eligible_vertex():
+    graph = nx.DiGraph()
+    graph.add_edge(("OSM", 1), ("Microsoft", 1), weight=0.0)
+
+    try:
+        select_merge_candidate(graph)
+    except ValueError as exc:
+        assert "at least two predecessors" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for no eligible vertex.")
 
 def test_merge():
     g = nx.DiGraph()
@@ -68,6 +101,140 @@ def test_merge():
     assert state.trees["OSM"].has_edge(result["parent"], a)
     assert state.trees["OSM"].has_edge(result["parent"], b)
 
+
+
+
+def test_merge_updates_parent_geometry_weights_and_scores():
+    graph = nx.DiGraph()
+
+    a = ("OSM", 1)
+    b = ("OSM", 2)
+    target = ("Microsoft", 1)
+    other = ("Microsoft", 2)
+
+    geometries = {
+        a: box(0, 0, 1, 1),
+        b: box(1, 0, 2, 1),
+        target: box(0, 0, 2, 1),
+        other: box(0, 0, 0.5, 1),
+    }
+
+    for node, geometry in geometries.items():
+        graph.add_node(
+            node,
+            dataset=node[0],
+            geometry=geometry,
+            members=frozenset({node}),
+            score=0.0,
+        )
+
+    for source, destination, weight in [
+        (a, target, 1.0),
+        (target, a, 0.5),
+        (b, target, 1.0),
+        (target, b, 0.5),
+        (a, other, 0.5),
+        (other, a, 1.0),
+    ]:
+        graph.add_edge(source, destination, weight=weight)
+
+    state = HierarchyState.from_inclusion_graph(graph)
+    result = merge_predecessors(state, target)
+
+    parent = result["parent"]
+    parent_geometry = state.inclusion_graph.nodes[parent]["geometry"]
+
+    assert parent_geometry.equals(geometries[a].union(geometries[b]))
+    assert abs(parent_geometry.area - 2.0) < 1e-12
+
+    assert abs(state.inclusion_graph[parent][target]["weight"] - 1.0) < 1e-12
+    assert abs(state.inclusion_graph[target][parent]["weight"] - 1.0) < 1e-12
+    assert abs(state.inclusion_graph[parent][other]["weight"] - 0.25) < 1e-12
+    assert abs(state.inclusion_graph[other][parent]["weight"] - 1.0) < 1e-12
+
+    assert abs(state.inclusion_graph.nodes[parent]["score"] - 2.0) < 1e-12
+    assert state.inclusion_graph.nodes[target]["score"] == 0.0
+    assert state.inclusion_graph.nodes[other]["score"] == 0.0
+
+def test_boundary_touching_component_builds_hierarchy():
+    import geopandas as gpd
+
+    from src.intersection_graph import (
+        build_intersection_graph,
+        get_component_summary,
+    )
+    from src.inclusion_graph import build_inclusion_graph
+
+    osm = gpd.GeoDataFrame(
+        geometry=[
+            box(0, 0, 1, 1),
+            box(2, 0, 3, 1),
+        ],
+        crs="EPSG:25833",
+    )
+
+    microsoft = gpd.GeoDataFrame(
+        geometry=[box(1, 0, 2, 1)],
+        crs="EPSG:25833",
+    )
+
+    intersection_graph = build_intersection_graph(osm, microsoft)
+    summary = get_component_summary(intersection_graph)
+
+    assert summary["matched_component_count"] == 1
+
+    component = summary["matched_components"][0]
+    inclusion_graph = build_inclusion_graph(osm, microsoft, component)
+
+    assert all(
+        data["weight"] == 0.0
+        for _, _, data in inclusion_graph.edges(data=True)
+    )
+
+    state = HierarchyState.from_inclusion_graph(inclusion_graph)
+    history = build_hierarchies(state)
+
+    assert len(history) == 1
+    assert state.inclusion_graph.number_of_nodes() == 2
+    assert state.trees["OSM"].number_of_nodes() == 3
+    assert state.trees["Microsoft"].number_of_nodes() == 1
+
+
+def test_intersection_graph_separates_components_and_isolates():
+    import geopandas as gpd
+
+    from src.intersection_graph import (
+        build_intersection_graph,
+        get_component_summary,
+    )
+
+    osm = gpd.GeoDataFrame(
+        geometry=[
+            box(0, 0, 1, 1),
+            box(10, 0, 11, 1),
+            box(20, 0, 21, 1),
+        ],
+        crs="EPSG:25833",
+    )
+
+    microsoft = gpd.GeoDataFrame(
+        geometry=[
+            box(0.2, 0.2, 0.8, 0.8),
+            box(10.2, 0.2, 10.8, 0.8),
+            box(30, 0, 31, 1),
+        ],
+        crs="EPSG:25833",
+    )
+
+    graph = build_intersection_graph(osm, microsoft)
+    summary = get_component_summary(graph)
+
+    assert graph.number_of_nodes() == 6
+    assert graph.number_of_edges() == 2
+    assert summary["matched_component_count"] == 2
+    assert summary["isolated_node_count"] == 2
+    assert summary["total_components"] == 4
+    assert all(len(component) == 2 for component in summary["matched_components"])
 
 def test_first_eight_merges_match_notebook():
     from src.config import OSM_PATH, MICROSOFT_PATH, METRIC_CRS
@@ -408,6 +575,61 @@ def test_tree_constrained_matching_empty_candidates():
 # Additional validation tests
 # ---------------------------------------------------------
 
+
+def test_build_inclusion_graph_creates_correct_directed_edges():
+    import geopandas as gpd
+
+    from src.inclusion_graph import build_inclusion_graph
+
+    osm = gpd.GeoDataFrame(
+        geometry=[
+            box(0, 0, 2, 2),
+            box(1, 0, 4, 2),
+        ],
+        crs="EPSG:25833",
+    )
+
+    microsoft = gpd.GeoDataFrame(
+        geometry=[
+            box(1, 0, 2, 2),
+            box(3, 0, 5, 2),
+        ],
+        crs="EPSG:25833",
+    )
+
+    component = {
+        ("OSM", 0),
+        ("OSM", 1),
+        ("Microsoft", 0),
+        ("Microsoft", 1),
+    }
+
+    graph = build_inclusion_graph(osm, microsoft, component)
+
+    assert graph.number_of_nodes() == 4
+    assert graph.number_of_edges() == 6
+
+    expected_weights = {
+        (("OSM", 0), ("Microsoft", 0)): 0.5,
+        (("Microsoft", 0), ("OSM", 0)): 1.0,
+        (("OSM", 1), ("Microsoft", 0)): 1.0 / 3.0,
+        (("Microsoft", 0), ("OSM", 1)): 1.0,
+        (("OSM", 1), ("Microsoft", 1)): 1.0 / 3.0,
+        (("Microsoft", 1), ("OSM", 1)): 0.5,
+    }
+
+    for (source, target), expected in expected_weights.items():
+        assert graph.has_edge(source, target)
+        assert abs(graph[source][target]["weight"] - expected) < 1e-12
+
+    assert not graph.has_edge(("OSM", 0), ("Microsoft", 1))
+    assert not graph.has_edge(("Microsoft", 1), ("OSM", 0))
+
+    assert all(
+        source[0] != target[0]
+        for source, target in graph.edges()
+    )
+
 def test_directed_inclusion_weights_use_source_area():
     from src.inclusion_graph import directed_inclusion_weight
 
@@ -463,6 +685,46 @@ def test_candidate_graph_threshold_boundary():
         pass
     else:
         raise AssertionError("Expected ValueError for negative match_lambda")
+
+def test_candidate_graph_multiple_pairs_and_strict_threshold():
+    from src.candidate_graph import build_candidate_graph
+
+    osm = nx.DiGraph()
+    microsoft = nx.DiGraph()
+
+    osm.add_node(("OSM", 0), geometry=box(0, 0, 2, 2))
+    osm.add_node(("OSM", 1), geometry=box(10, 0, 12, 2))
+
+    microsoft.add_node(
+        ("Microsoft", 0),
+        geometry=box(0, 0, 1, 2),
+    )
+    microsoft.add_node(
+        ("Microsoft", 1),
+        geometry=box(10, 0, 12, 2),
+    )
+
+    candidates = build_candidate_graph(osm, microsoft, 0.4)
+
+    assert len(candidates) == 2
+    assert [edge["edge_id"] for edge in candidates] == [0, 1]
+
+    assert candidates[0]["osm_node"] == ("OSM", 0)
+    assert candidates[0]["microsoft_node"] == ("Microsoft", 0)
+    assert abs(candidates[0]["iou"] - 0.5) < 1e-12
+    assert abs(candidates[0]["weight"] - 0.1) < 1e-12
+
+    assert candidates[1]["osm_node"] == ("OSM", 1)
+    assert candidates[1]["microsoft_node"] == ("Microsoft", 1)
+    assert abs(candidates[1]["iou"] - 1.0) < 1e-12
+    assert abs(candidates[1]["weight"] - 0.6) < 1e-12
+
+    strict_candidates = build_candidate_graph(osm, microsoft, 0.5)
+
+    assert len(strict_candidates) == 1
+    assert strict_candidates[0]["edge_id"] == 0
+    assert strict_candidates[0]["osm_node"] == ("OSM", 1)
+
 def test_completed_hierarchies_are_valid_trees():
     from src.config import OSM_PATH, MICROSOFT_PATH, METRIC_CRS
     from src.data_loader import load_buildings
@@ -562,6 +824,81 @@ def test_load_buildings_rejects_missing_microsoft_file(tmp_path):
 # ---------------------------------------------------------
 # CRS validation tests
 # ---------------------------------------------------------
+
+
+def test_prepare_buildings_rejects_missing_crs():
+    import geopandas as gpd
+    import pytest
+    from src.preprocessing import prepare_buildings
+
+    buildings = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 1, 1)],
+    )
+
+    with pytest.raises(ValueError, match="has no CRS"):
+        prepare_buildings(buildings, "EPSG:25833")
+
+
+def test_prepare_buildings_rejects_missing_geometry():
+    import geopandas as gpd
+    import pytest
+    from src.preprocessing import prepare_buildings
+
+    buildings = gpd.GeoDataFrame(
+        geometry=[None],
+        crs="EPSG:25833",
+    )
+
+    with pytest.raises(ValueError, match="missing geometries"):
+        prepare_buildings(buildings, "EPSG:25833")
+
+
+def test_prepare_buildings_rejects_empty_geometry():
+    import geopandas as gpd
+    import pytest
+    from shapely.geometry import Polygon
+    from src.preprocessing import prepare_buildings
+
+    buildings = gpd.GeoDataFrame(
+        geometry=[Polygon()],
+        crs="EPSG:25833",
+    )
+
+    with pytest.raises(ValueError, match="empty geometries"):
+        prepare_buildings(buildings, "EPSG:25833")
+
+
+def test_prepare_buildings_rejects_invalid_geometry():
+    import geopandas as gpd
+    import pytest
+    from shapely.geometry import Polygon
+    from src.preprocessing import prepare_buildings
+
+    invalid_polygon = Polygon([
+        (0, 0), (2, 2), (0, 2), (2, 0), (0, 0)
+    ])
+    buildings = gpd.GeoDataFrame(
+        geometry=[invalid_polygon],
+        crs="EPSG:25833",
+    )
+
+    with pytest.raises(ValueError, match="invalid geometries"):
+        prepare_buildings(buildings, "EPSG:25833")
+
+
+def test_prepare_buildings_rejects_zero_area_projected_geometry():
+    import geopandas as gpd
+    import pytest
+    from shapely.geometry import LineString
+    from src.preprocessing import prepare_buildings
+
+    buildings = gpd.GeoDataFrame(
+        geometry=[LineString([(0, 0), (1, 1)])],
+        crs="EPSG:25833",
+    )
+
+    with pytest.raises(ValueError, match="zero-area geometries"):
+        prepare_buildings(buildings, "EPSG:25833")
 
 def test_prepare_buildings_rejects_invalid_target_crs():
     import geopandas as gpd
