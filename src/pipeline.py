@@ -44,6 +44,52 @@ from .evaluation import (
 )
 
 
+def _write_qgis_style(style_path):
+    """Write a QGIS categorized style for OSM and Microsoft buildings."""
+
+    qml = """<?xml version="1.0" encoding="UTF-8"?>
+<qgis version="3.34.0" styleCategories="Symbology">
+  <renderer-v2 type="categorizedSymbol"
+               attr="dataset"
+               symbollevels="0"
+               enableorderby="0"
+               forceraster="0">
+    <categories>
+      <category value="OSM" label="OSM" symbol="0" render="true"/>
+      <category value="Microsoft" label="Microsoft" symbol="1" render="true"/>
+    </categories>
+    <symbols>
+      <symbol name="0" type="fill" alpha="1" clip_to_extent="1">
+        <layer class="SimpleFill" enabled="1" locked="0" pass="0">
+          <prop k="color" v="245,158,11,0"/>
+          <prop k="outline_color" v="217,119,6,255"/>
+          <prop k="outline_style" v="dash"/>
+          <prop k="outline_width" v="0.35"/>
+          <prop k="outline_width_unit" v="MM"/>
+          <prop k="style" v="no"/>
+          <prop k="joinstyle" v="round"/>
+        </layer>
+      </symbol>
+
+      <symbol name="1" type="fill" alpha="1" clip_to_extent="1">
+        <layer class="SimpleFill" enabled="1" locked="0" pass="0">
+          <prop k="color" v="37,99,235,0"/>
+          <prop k="outline_color" v="37,99,235,255"/>
+          <prop k="outline_style" v="solid"/>
+          <prop k="outline_width" v="0.45"/>
+          <prop k="outline_width_unit" v="MM"/>
+          <prop k="style" v="no"/>
+          <prop k="joinstyle" v="round"/>
+        </layer>
+      </symbol>
+    </symbols>
+  </renderer-v2>
+</qgis>
+"""
+
+    style_path.write_text(qml, encoding="utf-8")
+
+
 def _node_sort_key(node):
     """Provide deterministic ordering for original building nodes."""
     return node[0], str(node[1])
@@ -299,6 +345,8 @@ def run_pipeline(
 
         matches_gdf_path = output_dir / "matched_buildings.geojson"
 
+        qgis_style_path = output_dir / "matched_buildings.qml"
+
         summary_path = output_dir / "run_summary.json"
 
         # Build the GeoDataFrame, including the empty-result case.
@@ -339,6 +387,9 @@ def run_pipeline(
             matches_gdf_path,
             driver="GeoJSON",
         )
+
+        # Generate categorized QGIS styling.
+        _write_qgis_style(qgis_style_path)
 
 
     # -----------------------------------------------------
@@ -389,6 +440,7 @@ def run_pipeline(
         "outputs": {
             "matches_csv": str(matches_path),
             "matched_buildings_geojson": str(matches_gdf_path),
+            "matched_buildings_qml": str(qgis_style_path),
             "summary_json": str(summary_path),
         },
     }
@@ -405,6 +457,7 @@ def run_pipeline(
         "summary": summary,
         "matches_path": matches_path,
         "geojson_path": matches_gdf_path,
+        "qgis_style_path": qgis_style_path,
         "summary_path": summary_path,
     }
 
