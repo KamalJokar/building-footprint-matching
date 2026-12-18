@@ -88,9 +88,15 @@ $$
 0\leq x_e\leq 1
 $$
 
-Here, \(E_C\) is the set of candidate edges, \(w_e\) is a candidate weight, and \(P(\ell)\) contains candidate edges whose hierarchy endpoint represents the original building \(\ell\). The constraints apply to original buildings in both datasets and limit the total candidate-edge value associated with each building to at most one.
+Here:
 
-The LP is solved using SciPy's \`linprog\` with the HiGHS dual-simplex method. Its solution is used by the subsequent matching procedure to select discrete matching groups.
+- `E_C` is the set of candidate edges.
+- `w_e` is the weight assigned to candidate edge `e`.
+- `P(l)` is the set of candidate edges whose hierarchy endpoints represent the original building `l`.
+
+For each original building in either dataset, the sum of the values assigned to its associated candidate edges must not exceed 1.
+
+The LP is solved using SciPy's `linprog` with the HiGHS dual-simplex method. The resulting fractional solution is then used by the Canzar matching procedure to select discrete matching groups.
 
 ## Experimental Results
 
