@@ -1,128 +1,34 @@
-﻿# Building Footprint Matching
+# Building Footprint Matching
 
-A Python implementation of many-to-many building footprint matching between OpenStreetMap (OSM) and Microsoft building footprints.
+A Python implementation for matching building footprints from OpenStreetMap (OSM) and Microsoft building data using geometric relationships, hierarchical structures, and graph-based optimization.
 
-The project is based on Naumann, Bonerath and Haunert, *Scalable Many-to-Many Building Footprint Matching*, published in *Information Fusion* (2025).
+**Study area:** Berlin Mitte / Alexanderplatz
 
-## 1. Overview
+## About the Project
 
-The objective is to identify corresponding buildings in two datasets, including many-to-many relationships. For example, one building in one dataset may correspond to several buildings in the other dataset.
+Different geospatial datasets may represent the same real-world buildings using different geometries. For example, one building in one dataset may correspond to several footprints in another.
 
-The pipeline has four main stages:
+This project implements a many-to-many building footprint matching approach based on Naumann, Bonerath and Haunert (2025). It investigates how buildings from OSM and Microsoft data can be matched even when their geometries differ.
 
-1. **Intersection graph:** Identify groups of OSM and Microsoft buildings whose geometries intersect.
-2. **Hierarchy construction:** Build a hierarchy of geometries for each dataset within each relevant group.
-3. **Candidate generation:** Compare nodes from the two hierarchies and retain sufficiently similar pairs.
-4. **Matching:** Select compatible candidate pairs using the tree-constrained matching algorithm.
+## How Does It Work?
 
-Connected components of the intersection graph are processed independently. This decomposes the overall problem into smaller matching problems.
+The pipeline follows five main steps:
 
-## 2. Requirements and installation
+1. **Prepare the data:** Load both datasets, validate their geometries, and transform them into a projected coordinate system for area calculations.
+2. **Build an intersection graph:** Represent buildings as nodes and connect OSM and Microsoft buildings whose geometries intersect.
+3. **Build hierarchies:** Create separate building hierarchies by merging suitable geometries. Original buildings remain as leaves, while merged geometries become internal nodes.
+4. **Generate matching candidates:** Compare hierarchy nodes using Intersection over Union (IoU) and retain pairs that pass a specified threshold.
+5. **Select and export matches:** Use fractional linear programming and the implemented Canzar matching procedure to select matching groups.
 
-### Requirements
+Connected components are processed independently.
 
-- Python 3.14.7 was used for development and testing.
-- pip
-- The packages listed in `requirements.txt`
+## Mathematical Approach
 
-### Installation
+The implementation uses four main mathematical concepts.
 
-Run the following commands from the repository root in PowerShell:
+### 1. Intersection over Union (IoU)
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-
-## 3. Input data and configuration
-
-### Full input datasets
-
-By default, the pipeline expects these prepared GeoJSON files:
-
-```text
-data/
-|-- berlin_osm_exact.geojson
-`-- berlin_microsoft_exact.geojson
-```
-
-The full input datasets are not included in the repository. They must be obtained and prepared separately.
-
-Both input files must have a defined coordinate reference system and valid, non-empty geometries. The pipeline validates the input data and reprojects it to the configured metric CRS before performing spatial calculations.
-
-### Sample datasets
-
-Small sample extracts are provided in `building_footprint_sample/`:
-
-```text
-building_footprint_sample/
-|-- berlin_osm_sample.geojson
-|-- berlin_microsoft_sample.geojson
-|-- SAMPLE_README.txt
-`-- CDLA-Permissive-2.0.txt
-```
-
-The samples contain 59 OSM features and 30 Microsoft features. Both use EPSG:4326. They were selected using the same bounding box and feature-intersection rule; original geometries and properties were preserved rather than clipping geometries to the bounding box.
-
-See `building_footprint_sample/SAMPLE_README.txt` for the selection details, data sources, attribution and licence information.
-
-The sample files are not the pipeline's default input files and do not reproduce the full Berlin experiment. To run the pipeline with the samples, place copies in `data/` using the default filenames shown above. Keep the original sample files unchanged.
-
-The OSM-derived data is subject to the Open Database License (ODbL). The Microsoft sample is distributed under the Community Data License Agreement - Permissive, Version 2.0 (CDLA-Permissive-2.0). These dataset licences do not apply to the project's source code.
-
-### Configuration
-
-Default settings are defined in `src/config.py`.
-
-| Setting | Default |
-|---|---|
-| OSM input | `data/berlin_osm_exact.geojson` |
-| Microsoft input | `data/berlin_microsoft_exact.geojson` |
-| Metric CRS | `EPSG:25833` |
-| Output CRS | `EPSG:4326` |
-| Matching threshold (`lambda`) | `0.3` |
-| Output directory | `outputs/` |
-
-The matching threshold controls candidate generation: a pair is retained only when its intersection-over-union (IoU) is strictly greater than this value.
-
-## 4. Algorithm workflow
-
-### 4.1 Intersection graph and connected components
-
-The pipeline constructs a bipartite graph:
-
-- Each OSM building is represented by an OSM node.
-- Each Microsoft building is represented by a Microsoft node.
-- An edge connects two nodes when their building geometries intersect.
-
-The graph is decomposed into connected components. Components containing buildings from both datasets are processed further. Isolated buildings and components without cross-dataset intersections are not matched.
-
-### 4.2 Inclusion graphs and hierarchy construction
-
-For each component containing intersecting buildings from both datasets, the pipeline constructs a directed inclusion graph.
-
-For intersecting geometries A and B, the directed weight from A to B is:
-
-\[
-w(A,B)=\frac{\operatorname{Area}(A\cap B)}
-{\operatorname{Area}(A)}
-\]
-
-The reverse weight is calculated independently using the area of B as the denominator.
-
-Each vertex receives a score equal to the sum of its two largest incoming edge weights. Vertices with fewer than two incoming edges receive a score of zero.
-
-The hierarchy builder repeatedly selects an eligible vertex with at least two predecessors and merges its two highest-weight predecessor geometries. The merged geometry becomes a new parent node. The process is repeated until one root remains for each dataset.
-
-Original building geometries are the leaves of their respective hierarchy trees; merged geometries form internal nodes. Deterministic tie-breaking is used when selecting among candidates with equal scores.
-
-### 4.3 Candidate generation
-
-Candidate matches are generated by comparing nodes from the OSM hierarchy with nodes from the Microsoft hierarchy. Both original leaf nodes and merged internal nodes can be candidates.
-
-Similarity is measured using intersection-over-union:
+IoU measures the geometric overlap between two buildings:
 
 \[
 \operatorname{IoU}(A,B)=
@@ -130,7 +36,23 @@ Similarity is measured using intersection-over-union:
 {\operatorname{Area}(A\cup B)}
 \]
 
-For matching threshold `lambda`, a candidate is retained only if:
+Its value ranges from 0 (no overlap) to 1 (identical geometries).
+
+### 2. Directed Inclusion Weight
+
+The hierarchy construction uses a directed measure of how much one geometry is covered by another:
+
+\[
+w(A,B)=
+\frac{\operatorname{Area}(A\cap B)}
+{\operatorname{Area}(A)}
+\]
+
+The reverse direction uses the area of \(B\) as the denominator. These weights help identify suitable geometries for merging.
+
+### 3. Candidate Matching
+
+A pair of hierarchy nodes becomes a matching candidate when:
 
 \[
 \operatorname{IoU}(A,B)>\lambda
@@ -142,106 +64,44 @@ Its weight is:
 w(A,B)=\operatorname{IoU}(A,B)-\lambda
 \]
 
-### 4.4 Fractional LP and matching
+The default threshold is \(\lambda=0.3\).
 
-The candidate matching problem is formulated as a tree-constrained maximum-weight matching problem.
+### 4. Fractional Linear Programming
 
-The fractional LP relaxation maximizes the sum of candidate weights. Its variables are bounded between zero and one. For each original building leaf in each hierarchy tree, a path constraint limits the total selected candidate value along the leaf's hierarchy membership path to at most one. These constraints prevent an original building from being represented in more than one selected matching group on the same dataset side.
+The optimization model assigns a value \(x_e\) to each candidate edge:
 
-The LP is solved using SciPy's `linprog` with the `highs-ds` method.
+\[
+\max \sum_{e\in E_C} w_e x_e
+\]
 
-The production pipeline then calls the Canzar threshold-3 local-ratio matching algorithm through `canzar_matching_3_approx()`. The implementation uses the fractional solution and the algorithm's update procedure to select a compatible matching.
+Subject to:
 
-The paper states a theoretical 3-approximation guarantee under its assumptions. The pipeline uses the threshold-3 procedure; however, this project has not yet independently established that the implementation satisfies every assumption required for that guarantee. The approximation factor is not a measure of matching accuracy on the Berlin data.
+\[
+\sum_{e\in P(\ell)}x_e\leq 1
+\qquad
+\forall \ell\in L_{\mathrm{OSM}}\cup L_{\mathrm{Microsoft}}
+\]
 
-### 4.5 Default algorithm parameters
+and:
 
-| Parameter | Value |
-|---|---|
-| Matching threshold (`lambda`) | `0.3` |
-| Canzar local-ratio threshold | `3.0` |
-| Theoretical approximation factor | `3.0` (paper's stated guarantee; implementation verification pending) |
-| LP solver | SciPy `highs-ds` |
-| Metric CRS | `EPSG:25833` |
-| Output CRS | `EPSG:4326` |
+\[
+0\leq x_e\leq 1
+\]
 
-## 5. Running the pipeline
+Here, \(E_C\) is the set of candidate edges, \(w_e\) is a candidate weight, and \(P(\ell)\) contains candidate edges whose hierarchy endpoint represents the original building \(\ell\). The constraints apply to original buildings in both datasets and limit each building's participation in selected matching groups.
 
-From the repository root, run:
+The LP is solved using SciPy's `linprog` with the HiGHS dual-simplex method. Its solution is used by the subsequent matching procedure to select discrete matching groups.
 
-```powershell
-python -m src.pipeline
-```
+The production pipeline uses `canzar_matching_3_approx()`, with a local-ratio threshold of 3.0 and the MWIS fallback disabled. The theoretical approximation guarantee depends on the assumptions of the underlying method and has not been independently verified for every implementation detail in this project.
 
-The pipeline:
+## Experimental Results
 
-1. Loads and validates both input datasets.
-2. Builds the intersection graph and identifies connected components.
-3. Constructs inclusion graphs and hierarchy trees for relevant components.
-4. Generates candidate matching edges.
-5. Solves the fractional LP and runs the matching algorithm.
-6. Exports the matching results, matched building geometries and run summary.
+The full Berlin experiment used 1,996 OSM buildings and 524 Microsoft footprints.
 
-Generated files are written to `outputs/`.
-
-## 6. Output files
-
-### `matches.csv`
-
-Contains one row for each selected matching group.
-
-| Field | Description |
-|---|---|
-| `match_id` | Identifier of the selected matching group |
-| `component_id` | Identifier of the processed intersection component |
-| `candidate_edge_id` | Identifier of the selected candidate edge |
-| `osm_node` | OSM hierarchy node represented in the match |
-| `microsoft_node` | Microsoft hierarchy node represented in the match |
-| `osm_building_ids` | JSON-encoded list of original OSM building row indices |
-| `microsoft_building_ids` | JSON-encoded list of original Microsoft building row indices |
-| `osm_building_count` | Number of original OSM buildings represented |
-| `microsoft_building_count` | Number of original Microsoft buildings represented |
-| `iou` | Intersection-over-union of the selected hierarchy-node pair |
-| `weight` | Candidate weight, calculated as `iou - lambda` |
-
-Building identifiers in these outputs are positional row indices in the loaded GeoDataFrames. They are not necessarily official identifiers from the source datasets.
-
-### `matched_buildings.geojson`
-
-Contains the original geometries of all buildings represented in selected matching groups. It exports individual source building geometries, not the merged hierarchy geometries.
-
-Each feature includes:
-
-- `match_id`
-- `component_id`
-- `dataset`
-- `building_id`
-- `counterpart_ids`
-
-The `counterpart_ids` property contains a JSON-encoded list of the original building row indices represented on the opposite dataset side. Geometries are exported in the configured output CRS, `EPSG:4326`.
-
-### `run_summary.json`
-
-Contains:
-
-- Input dataset feature counts
-- Intersection graph statistics
-- Component and matching statistics
-- Per-component hierarchy and candidate statistics
-- Algorithm parameters
-- Execution timings
-- Output file paths
-
-## 7. Berlin experiment
-
-The full prepared Berlin datasets were processed with the default matching threshold of `0.3`.
-
-| Measure | Result |
+| Result | Count |
 |---|---:|
-| OSM buildings | 1,996 |
-| Microsoft buildings | 524 |
-| Total input buildings | 2,520 |
-| Intersection graph edges | 1,614 |
+| Building nodes | 2,520 |
+| Intersection edges | 1,614 |
 | Connected components | 910 |
 | Components containing both datasets | 397 |
 | Components with candidate edges | 375 |
@@ -252,29 +112,101 @@ The full prepared Berlin datasets were processed with the default matching thres
 | Original Microsoft buildings represented | 407 |
 | Original building geometries exported | 1,882 |
 
-A selected matching group can represent multiple original buildings on either side because matching is performed between hierarchy nodes, which may represent merged geometries.
+The 390 selected groups are not necessarily individual building matches. A group can represent multiple original buildings from either dataset because matching is performed between hierarchy nodes, which may represent merged geometries.
 
-For this Berlin experiment, all 375 components containing candidate edges produced integral LP solutions, and the selected edges coincided with the positive LP support. This is an observation for this dataset and configuration; it is not a general property or guarantee of the LP relaxation.
+### LP observations
 
-These results describe the experiment's processing and matching output. They do not establish matching accuracy because no independent ground-truth matching dataset was used.
+For the Berlin experiment, all 375 components containing candidate edges produced integral LP solutions in the recorded validation. The selected matching edges also coincided with the positive support of the corresponding LP solutions.
 
-## 8. Tests
+These are observations for this dataset and configuration, not general properties or guarantees of the LP relaxation. The exact numerical tolerance and classification procedure used in the separate validation are not documented in the repository.
 
-Run the test suite from the repository root:
+No independent ground-truth matching dataset was available to measure precision, recall, or matching accuracy.
+
+## Output Files
+
+The pipeline writes its results to `outputs/`:
+
+| File | Description |
+|---|---|
+| `matches.csv` | Selected matching groups, including candidate weights, IoU, and original building row indices. |
+| `matched_buildings.geojson` | Original building geometries represented in the selected groups. |
+| `matched_buildings.qml` | QGIS style distinguishing OSM and Microsoft features. |
+| `run_summary.json` | Run parameters, statistics, timings, and output paths. |
+
+The GeoJSON contains original geometries, not merged hierarchy geometries. Building IDs in the outputs are positional row indices in the loaded datasets, not official source identifiers.
+
+## Input Data
+
+The complete Berlin datasets are not included in the repository. The pipeline expects:
+
+```text
+data/
+├── berlin_osm_exact.geojson
+└── berlin_microsoft_exact.geojson
+```
+
+Small sample datasets are provided in `building_footprint_sample/`:
+
+- `berlin_osm_sample.geojson` — 59 OSM features.
+- `berlin_microsoft_sample.geojson` — 30 Microsoft features.
+
+The samples use EPSG:4326 and are intended for inspection and basic testing. They cannot reproduce the full experiment. See `building_footprint_sample/SAMPLE_README.txt` for information about their selection, data sources, attribution, and licences.
+
+To test the pipeline with the samples, copy them into `data/` and use the expected input filenames shown above. Keep the original sample files unchanged.
+
+**Licensing:** OSM-derived data is subject to the OpenStreetMap Open Database Licence (ODbL). The Microsoft sample data is distributed under CDLA-Permissive-2.0. These data licences do not define the licence for the project's source code.
+
+## Installation and Usage
+
+Python 3.14.7 was used for development and testing.
+
+Create and activate a virtual environment:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+Install the dependencies:
+
+```powershell
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Place the complete input datasets in the expected `data/` directory, then run:
+
+```powershell
+python -m src.pipeline
+```
+
+To run the tests:
 
 ```powershell
 python -m pytest -v
 ```
 
-The tests cover input validation, coordinate reference systems, graph construction, hierarchy construction, candidate generation, LP constraints and feasibility, matching behavior, and synthetic edge cases.
+## Configuration
 
-## 9. Limitations
+Main settings are defined in `src/config.py`:
 
-- The reported experiment uses prepared Berlin datasets. Performance and behavior on other geographic areas and source datasets have not been established by this experiment.
-- No independent ground truth is available, so precision, recall and overall matching accuracy cannot be reported.
-- The integral LP solutions observed in the Berlin experiment do not imply that the LP relaxation is always integral.
-- The sample datasets are small extracts for inspection and experimentation; they are not a substitute for the full input datasets used in the reported experiment.
+| Parameter | Value | Purpose |
+|---|---|---|
+| `METRIC_CRS` | `EPSG:25833` | Coordinate system for geometric calculations. |
+| `OUTPUT_CRS` | `EPSG:4326` | Coordinate system for exported geometries. |
+| `MATCH_LAMBDA` | `0.3` | Candidate matching threshold. |
+| `OUTPUT_DIR` | `outputs` | Output directory. |
 
-## 10. Reference
+## Limitations
 
-Naumann, A., Bonerath, A., & Haunert, J.-H. (2025). Scalable many-to-many building footprint matching. *Information Fusion, 124*, 103360. https://doi.org/10.1016/j.inffus.2025.103360
+- The full input datasets are not included in the repository.
+- The sample data cannot reproduce the full experiment.
+- Matching accuracy has not been independently evaluated against ground truth.
+- The observed LP integrality is specific to the tested dataset and configuration.
+- The theoretical approximation guarantee depends on the assumptions of the underlying method and has not been independently established for every implementation detail.
+
+## Reference
+
+Naumann, A., Bonerath, A., & Haunert, J.-H. (2025). *Scalable Many-to-Many Building Footprint Matching*. Information Fusion, 124, 103360.
+
+https://doi.org/10.1016/j.inffus.2025.103360
