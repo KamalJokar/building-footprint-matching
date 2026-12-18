@@ -31,44 +31,44 @@ The implementation uses four main mathematical concepts.
 IoU measures the geometric overlap between two buildings:
 
 $$
-\operatorname{IoU}(A,B)=
-\frac{\operatorname{Area}(A\cap B)}
-{\operatorname{Area}(A\cup B)}
+\mathrm{IoU}(A,B)=
+\frac{\mathrm{Area}(A\cap B)}
+{\mathrm{Area}(A\cup B)}
 $$
 
 Its value ranges from 0 (no overlap) to 1 (identical geometries).
 
 ### 2. Directed Inclusion Weight
 
-The hierarchy construction uses a directed measure of how much one geometry is covered by another. Let $s(A,B)$ denote this inclusion score:
+The hierarchy construction uses a directed measure of how much one geometry is covered by another. Let \(s(A,B)\) denote this inclusion score:
 
-$
+$$
 s(A,B)=
-\frac{\operatorname{Area}(A\cap B)}
-{\operatorname{Area}(A)}
+\frac{\mathrm{Area}(A\cap B)}
+{\mathrm{Area}(A)}
 $$
 
-The reverse direction uses the area of $B$ as the denominator. These scores help identify suitable geometries for merging.
+The reverse direction uses the area of \(B\) as the denominator. These scores help identify suitable geometries for merging.
 
 ### 3. Candidate Matching
 
 A pair of hierarchy nodes becomes a matching candidate when:
 
 $$
-\operatorname{IoU}(A,B)>\lambda
+\mathrm{IoU}(A,B)>\lambda
 $$
 
 Its weight is:
 
 $$
-w(A,B)=\operatorname{IoU}(A,B)-\lambda
+w(A,B)=\mathrm{IoU}(A,B)-\lambda
 $$
 
-The default threshold is $\lambda=0.3$.
+The default threshold is \(\lambda=0.3\).
 
 ### 4. Fractional Linear Programming
 
-The optimization model assigns a value $x_e$ to each candidate edge:
+The optimization model assigns a value \(x_e\) to each candidate edge:
 
 $$
 \max \sum_{e\in E_C} w_e x_e
@@ -82,17 +82,15 @@ $$
 \forall \ell\in L_{\mathrm{OSM}}\cup L_{\mathrm{Microsoft}}
 $$
 
-and:
+And:
 
 $$
 0\leq x_e\leq 1
 $$
 
-Here, $E_C$ is the set of candidate edges, $w_e$ is a candidate weight, and $P(\ell)$ contains candidate edges whose hierarchy endpoint represents the original building $\ell$. The constraints apply to original buildings in both datasets and limit each building's participation in selected matching groups.
+Here, \(E_C\) is the set of candidate edges, \(w_e\) is a candidate weight, and \(P(\ell)\) contains candidate edges whose hierarchy endpoint represents the original building \(\ell\). The constraints apply to original buildings in both datasets and limit the total candidate-edge value associated with each building to at most one.
 
-The LP is solved using SciPy's `linprog` with the HiGHS dual-simplex method. Its solution is used by the subsequent matching procedure to select discrete matching groups.
-
-The production pipeline uses `canzar_matching_3_approx()`, with a local-ratio threshold of 3.0 and the MWIS fallback disabled. The theoretical approximation guarantee depends on the assumptions of the underlying method and has not been independently verified for every implementation detail in this project.
+The LP is solved using SciPy's \`linprog\` with the HiGHS dual-simplex method. Its solution is used by the subsequent matching procedure to select discrete matching groups.
 
 ## Experimental Results
 
