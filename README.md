@@ -30,11 +30,11 @@ The implementation uses four main mathematical concepts.
 
 IoU measures the geometric overlap between two buildings:
 
-\[
+$
 \operatorname{IoU}(A,B)=
 \frac{\operatorname{Area}(A\cap B)}
 {\operatorname{Area}(A\cup B)}
-\]
+$
 
 Its value ranges from 0 (no overlap) to 1 (identical geometries).
 
@@ -42,53 +42,53 @@ Its value ranges from 0 (no overlap) to 1 (identical geometries).
 
 The hierarchy construction uses a directed measure of how much one geometry is covered by another:
 
-\[
+$
 w(A,B)=
 \frac{\operatorname{Area}(A\cap B)}
 {\operatorname{Area}(A)}
-\]
+$
 
-The reverse direction uses the area of \(B\) as the denominator. These weights help identify suitable geometries for merging.
+The reverse direction uses the area of $B$ as the denominator. These scores help identify suitable geometries for merging.
 
 ### 3. Candidate Matching
 
 A pair of hierarchy nodes becomes a matching candidate when:
 
-\[
+$
 \operatorname{IoU}(A,B)>\lambda
-\]
+$
 
 Its weight is:
 
-\[
+$
 w(A,B)=\operatorname{IoU}(A,B)-\lambda
-\]
+$
 
-The default threshold is \(\lambda=0.3\).
+The default threshold is $\lambda=0.3$.
 
 ### 4. Fractional Linear Programming
 
-The optimization model assigns a value \(x_e\) to each candidate edge:
+The optimization model assigns a value $x_e$ to each candidate edge:
 
-\[
+$
 \max \sum_{e\in E_C} w_e x_e
-\]
+$
 
 Subject to:
 
-\[
+$
 \sum_{e\in P(\ell)}x_e\leq 1
 \qquad
 \forall \ell\in L_{\mathrm{OSM}}\cup L_{\mathrm{Microsoft}}
-\]
+$
 
 and:
 
-\[
+$
 0\leq x_e\leq 1
-\]
+$
 
-Here, \(E_C\) is the set of candidate edges, \(w_e\) is a candidate weight, and \(P(\ell)\) contains candidate edges whose hierarchy endpoint represents the original building \(\ell\). The constraints apply to original buildings in both datasets and limit each building's participation in selected matching groups.
+Here, $E_C$ is the set of candidate edges, $w_e$ is a candidate weight, and $P(\ell)$ contains candidate edges whose hierarchy endpoint represents the original building $\ell$. The constraints apply to original buildings in both datasets and limit each building's participation in selected matching groups.
 
 The LP is solved using SciPy's `linprog` with the HiGHS dual-simplex method. Its solution is used by the subsequent matching procedure to select discrete matching groups.
 
